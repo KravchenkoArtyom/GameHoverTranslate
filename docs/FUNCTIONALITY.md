@@ -19,7 +19,7 @@
 
 ### 2. Под курсором
 
-- **Hotkey:** `Ctrl+Shift+Q` (`region_hotkey` — имя историческое)
+- **Hotkey:** `Ctrl+Shift+Q` (поле config: `region_hotkey`)
 - Захват прямоугольника вокруг курсора (`capture_width` × `capture_height`)
 - Тот же попап/watch, что у выделения
 

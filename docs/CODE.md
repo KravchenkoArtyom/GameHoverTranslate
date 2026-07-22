@@ -184,4 +184,4 @@ mss, Pillow, pynput (legacy mouse — cursor через WinAPI), deep-translator
 
 ## Тесты
 
-`tests/audit_test.py` — при наличии; основные проверки сейчас ручные / smoke import.
+`tests/audit_test.py` — smoke / audit-проверки модулей.

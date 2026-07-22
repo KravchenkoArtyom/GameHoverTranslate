@@ -1,12 +1,10 @@
 # Документация Game Hover Translate
 
-Папка для людей и для следующих диалогов с ИИ: что умеет приложение, как устроен код, хоткеи, конфиг, ограничения.
-
 | Файл | Содержание |
 |------|------------|
-| [CONTEXT.md](CONTEXT.md) | **Краткий контекст для новых сессий** (читать первым) |
-| [FUNCTIONALITY.md](FUNCTIONALITY.md) | Полное описание функций с точки зрения пользователя |
-| [CODE.md](CODE.md) | Модули, потоки данных, важные решения |
+| [CONTEXT.md](CONTEXT.md) | Краткий обзор: сценарии, архитектура, ключевые файлы |
+| [FUNCTIONALITY.md](FUNCTIONALITY.md) | Полное описание функций для пользователя |
+| [CODE.md](CODE.md) | Модули, потоки, data-flow |
 | [CONFIG.md](CONFIG.md) | `config.json`, хоткеи, пути к данным |
 | [LIMITATIONS.md](LIMITATIONS.md) | Fullscreen, OCR, сеть, античиты |
 
@@ -22,5 +20,5 @@
 - **Windows OCR** (`winocr` / WinRT)
 - Захват: **mss**, `PrintWindow` (foreground)
 - Перевод: Google через `deep-translator` + офлайн-словарь
-- Хоткеи: Win32 `RegisterHotKey` + poll `GetAsyncKeyState` (не pynput)
+- Хоткеи: Win32 `RegisterHotKey` + poll `GetAsyncKeyState`
 - Трей: `pystray`

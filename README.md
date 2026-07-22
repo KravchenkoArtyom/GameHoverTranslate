@@ -1,6 +1,8 @@
 # Game Hover Translate
 
-OCR-перевод текста с экрана для Windows (игры / UI): выделение, курсор, live-автооверлей.
+Windows-утилита для перевода текста **с экрана** (игры, лаунчеры, UI) через OCR — без копирования в буфер и без встраивания в процесс игры.
+
+Работает в фоне (системный трей), показывает перевод поверх экрана.
 
 ## Быстрый старт
 
@@ -8,24 +10,45 @@ OCR-перевод текста с экрана для Windows (игры / UI): 
 run.bat
 ```
 
-Сборка exe: `build_exe.bat`.
+Сборка exe: `build_exe.bat` → папка `dist/GameHoverTranslate/`.
 
-## Документация
-
-Полное описание функций и кода — в **[docs/](docs/)**:
-
-- **[docs/CONTEXT.md](docs/CONTEXT.md)** — краткий контекст для следующих диалогов с ИИ  
-- [docs/FUNCTIONALITY.md](docs/FUNCTIONALITY.md) — функционал  
-- [docs/CODE.md](docs/CODE.md) — устройство кода  
-- [docs/CONFIG.md](docs/CONFIG.md) — хоткеи и config.json  
-- [docs/LIMITATIONS.md](docs/LIMITATIONS.md) — fullscreen и ограничения  
+Требования: **Windows**, Python 3.x (для запуска из исходников), языковые пакеты OCR Windows для нужных языков.
 
 ## Хоткеи по умолчанию
 
-| | |
-|--|--|
-| `Ctrl+Shift+T` | Выделить → перевод |
-| `Ctrl+Shift+Q` | Под курсором |
-| `Ctrl+Shift+A` | Авто-перевод ON/OFF |
+| Комбинация | Действие |
+|------------|----------|
+| `Ctrl+Shift+T` | Выделить область → OCR → перевод |
+| `Ctrl+Shift+Q` | Перевод области вокруг курсора |
+| `Ctrl+Shift+A` | Авто-перевод ON/OFF (live-подписи) |
 
-Игра: **Borderless / Windowed**, не Exclusive Fullscreen.
+Хоткеи можно сменить в окне настроек.
+
+## Важно для игр
+
+- Режим окна: **Borderless** или **Windowed**, не Exclusive Fullscreen.
+- Если игра запущена от администратора — запускайте и переводчик от администратора.
+- Для online-перевода нужен интернет (кроме попаданий в офлайн-словарь).
+
+## Документация
+
+| Файл | Содержание |
+|------|------------|
+| [docs/CONTEXT.md](docs/CONTEXT.md) | Краткий обзор проекта |
+| [docs/FUNCTIONALITY.md](docs/FUNCTIONALITY.md) | Функции с точки зрения пользователя |
+| [docs/CODE.md](docs/CODE.md) | Структура кода и потоки данных |
+| [docs/CONFIG.md](docs/CONFIG.md) | `config.json`, хоткеи, пути к данным |
+| [docs/LIMITATIONS.md](docs/LIMITATIONS.md) | Fullscreen, OCR, сеть, ограничения |
+
+## Стек
+
+- Python, **tkinter**
+- **Windows OCR** (`winocr`)
+- Захват: **mss**, `PrintWindow`
+- Перевод: Google через `deep-translator` + локальный словарь
+- Глобальные хоткеи: Win32 `RegisterHotKey` + poll
+- Трей: `pystray`
+
+## Лицензия / использование
+
+Внешний OCR и оверлей — ответственность пользователя в контексте ToS конкретной игры.
