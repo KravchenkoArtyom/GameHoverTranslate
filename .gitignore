@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+*.egg-info/
+.eggs/
+dist/
+build/
+*.spec.bak
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs and local runtime
+*.log
+err.log
+out.log
+app.log
+launch_err.txt
+launch_out.txt
+
+# Local data that may grow / be personal
+# Keep core dictionary templates if needed; ignore runtime dumps if any
+# data/user_dict.json
+# data/vocabulary.json
+
+# PyInstaller leftover
+*.pkg
+*.toc
+*.pyz
+*.exe
+!assets/**
+
+# Secrets (if you add API keys later)
+.env
+.env.*
+*.pem
+secrets.json
