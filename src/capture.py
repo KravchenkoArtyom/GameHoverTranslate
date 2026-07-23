@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import ctypes
+import logging
 from ctypes import wintypes
 from dataclasses import dataclass
 
 import mss
 from PIL import Image
+
+log = logging.getLogger("ght")
 
 
 @dataclass
@@ -17,7 +20,7 @@ class CaptureResult:
     height: int
     cursor_x: int
     cursor_y: int
-    source: str = "mss"  # mss | printwindow | primary
+    source: str = "mss"  # mss | printwindow | primary | mss-window
 
 
 def _clamp(value: int, lo: int, hi: int) -> int:
@@ -85,12 +88,12 @@ def capture_primary_monitor() -> CaptureResult:
     return cap
 
 
-def capture_foreground_window() -> CaptureResult | None:
-    """Try PrintWindow of the foreground HWND (helps some borderless/fullscreen apps)."""
+def capture_hwnd(hwnd: int) -> CaptureResult | None:
+    """Try PrintWindow of a specific HWND (helps some borderless/fullscreen apps)."""
     user32 = ctypes.windll.user32
     gdi32 = ctypes.windll.gdi32
 
-    hwnd = user32.GetForegroundWindow()
+    hwnd = int(hwnd or 0)
     if not hwnd:
         return None
 
@@ -103,7 +106,6 @@ def capture_foreground_window() -> CaptureResult | None:
     if width < 64 or height < 64:
         return None
 
-    # Skip our own tiny host / obviously non-game chrome when too small area ratio
     hwnd_dc = user32.GetWindowDC(hwnd)
     if not hwnd_dc:
         return None
@@ -175,12 +177,50 @@ def capture_foreground_window() -> CaptureResult | None:
     )
 
 
-def capture_for_auto() -> CaptureResult:
-    """Best-effort capture for live overlay: foreground window, else primary monitor."""
-    fg = capture_foreground_window()
-    if fg is not None:
-        return fg
-    return capture_primary_monitor()
+def capture_foreground_window() -> CaptureResult | None:
+    """Try PrintWindow of the foreground HWND."""
+    user32 = ctypes.windll.user32
+    hwnd = int(user32.GetForegroundWindow() or 0)
+    if not hwnd:
+        return None
+    return capture_hwnd(hwnd)
+
+
+def capture_for_auto(*, games_only: bool = True) -> CaptureResult | None:
+    """Capture for live auto-overlay: only game-like FG window (no full-desktop fallback).
+
+    Returns None when the foreground is desktop / shell / non-game apps so the
+    auto service can idle without OCR-ing Explorer, browsers, etc.
+    """
+    from src.game_filter import should_auto_translate
+
+    allowed, info, reason = should_auto_translate(games_only=games_only)
+    if not allowed or info is None:
+        log.debug("auto capture skipped: %s", reason)
+        return None
+
+    # Prefer PrintWindow (does not include our overlay)
+    pw = capture_hwnd(info.hwnd)
+    if pw is not None:
+        pw.source = f"printwindow:{info.process_name or info.hwnd}"
+        return pw
+
+    # Fallback: mss of THAT window rect only — never the whole primary desktop
+    if info.width >= 64 and info.height >= 64:
+        try:
+            cap = capture_region(info.left, info.top, info.width, info.height)
+            cap.source = f"mss-window:{info.process_name or info.hwnd}"
+            log.debug(
+                "auto capture mss-window %s %dx%d",
+                info.process_name,
+                info.width,
+                info.height,
+            )
+            return cap
+        except Exception as exc:  # noqa: BLE001
+            log.debug("auto mss-window failed: %s", exc)
+            return None
+    return None
 
 
 def capture_around_cursor(

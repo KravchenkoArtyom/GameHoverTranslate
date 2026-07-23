@@ -41,6 +41,7 @@ def t_config() -> None:
     cfg = AppConfig.load()
     assert cfg.source_lang
     assert cfg.target_lang
+    assert cfg.auto_games_only is True
     p = Path(tempfile.gettempdir()) / "ght_cfg_test.json"
     p.write_text(
         json.dumps({"source_lang": "EN", "target_lang": "PL", "hotkey": "ctrl+shift+t"}),
@@ -49,11 +50,98 @@ def t_config() -> None:
     c2 = AppConfig.load(p)
     assert c2.source_lang == "en", c2.source_lang
     assert c2.target_lang == "pl", c2.target_lang
+    # Missing key → dataclass default
+    assert c2.auto_games_only is True
     c2.source_lang = "de"
     c2.save(p)
     c3 = AppConfig.load(p)
     assert c3.source_lang == "de"
     p.unlink(missing_ok=True)
+
+
+def t_game_filter() -> None:
+    from src.game_filter import (
+        ForegroundInfo,
+        class_is_game_engine,
+        class_is_shell,
+        is_game_like,
+        path_is_game_install,
+        process_is_blocked,
+    )
+
+    assert process_is_blocked("explorer.exe")
+    assert process_is_blocked("chrome.exe")
+    assert process_is_blocked("code.exe")
+    assert process_is_blocked("GameHoverTranslate.exe".lower())
+    assert not process_is_blocked("my_cool_game.exe")
+    assert not process_is_blocked("chrome.exe", games_only=False)
+
+    assert class_is_shell("Progman")
+    assert class_is_shell("WorkerW")
+    assert class_is_shell("Shell_TrayWnd")
+    assert not class_is_shell("UnityWndClass")
+    assert class_is_game_engine("UnityWndClass")
+    assert class_is_game_engine("UnrealWindow")
+
+    assert path_is_game_install(r"C:\Program Files (x86)\Steam\steamapps\common\Game\game.exe")
+    assert path_is_game_install(r"D:\Epic Games\Fortnite\FortniteGame.exe")
+    assert not path_is_game_install(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+
+    desktop = ForegroundInfo(
+        hwnd=1,
+        pid=1,
+        process_name="explorer.exe",
+        process_path=r"c:\windows\explorer.exe",
+        class_name="progman",
+        title="Program Manager",
+        left=0,
+        top=0,
+        width=1920,
+        height=1080,
+    )
+    assert not is_game_like(desktop, games_only=True)
+
+    browser = ForegroundInfo(
+        hwnd=2,
+        pid=2,
+        process_name="chrome.exe",
+        process_path=r"c:\program files\google\chrome\application\chrome.exe",
+        class_name="chrome_widgetwin_1",
+        title="Google",
+        left=0,
+        top=0,
+        width=1920,
+        height=1080,
+    )
+    assert not is_game_like(browser, games_only=True)
+
+    steam_game = ForegroundInfo(
+        hwnd=3,
+        pid=3,
+        process_name="game.exe",
+        process_path=r"c:\steam\steamapps\common\foo\game.exe",
+        class_name="unitywndclass",
+        title="Foo",
+        left=100,
+        top=50,
+        width=1280,
+        height=720,
+    )
+    assert is_game_like(steam_game, games_only=True)
+
+    tiny_unknown = ForegroundInfo(
+        hwnd=4,
+        pid=4,
+        process_name="weirdtool.exe",
+        process_path=r"c:\tools\weirdtool.exe",
+        class_name="someclass",
+        title="x",
+        left=10,
+        top=10,
+        width=300,
+        height=200,
+    )
+    assert not is_game_like(tiny_unknown, games_only=True)
 
 
 def t_capture() -> None:
@@ -410,6 +498,7 @@ def main() -> int:
     tests = [
         ("imports", t_imports),
         ("config_roundtrip", t_config),
+        ("game_filter", t_game_filter),
         ("capture_preprocess", t_capture),
         ("word_extraction", t_words),
         ("ocr_english", t_ocr),

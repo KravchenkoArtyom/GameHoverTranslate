@@ -409,6 +409,8 @@ class AutoTranslateService:
         min_chars: int = 2,
         ocr_max_width: int = 1280,
         font_size: int = 12,
+        games_only: bool = True,
+        get_games_only: Callable[[], bool] | None = None,
         on_status: Callable[[str], None] | None = None,
         ui_call: Callable[[Callable[[], None]], None] | None = None,
     ) -> None:
@@ -421,6 +423,8 @@ class AutoTranslateService:
         self.max_lines = max(5, int(max_lines))
         self.min_chars = max(1, int(min_chars))
         self.ocr_max_width = max(640, int(ocr_max_width))
+        self._games_only_default = bool(games_only)
+        self.get_games_only = get_games_only
         self.on_status = on_status
         self.ui_call = ui_call or (lambda fn: root.after(0, fn))
 
@@ -435,6 +439,7 @@ class AutoTranslateService:
         self._last_origin = (0, 0, 0, 0)  # left, top, w, h
         self._pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="tr")
         self._empty_streak = 0
+        self._skip_status_cooldown = 0.0
 
     @property
     def enabled(self) -> bool:
@@ -452,8 +457,17 @@ class AutoTranslateService:
             target=self._loop, name="auto-translate", daemon=True
         )
         self._thread.start()
-        log.info("Auto-translate started (interval=%.1fs, sticky=%d)", self.interval, _MISS_LIMIT)
-        self._status("Авто-перевод: ON")
+        games = self._games_only()
+        log.info(
+            "Auto-translate started (interval=%.1fs, sticky=%d, games_only=%s)",
+            self.interval,
+            _MISS_LIMIT,
+            games,
+        )
+        if games:
+            self._status("Авто-перевод: ON · только в играх")
+        else:
+            self._status("Авто-перевод: ON")
 
     def stop(self) -> None:
         self._enabled = False
@@ -489,6 +503,38 @@ class AutoTranslateService:
             except Exception:  # noqa: BLE001
                 pass
 
+    def _games_only(self) -> bool:
+        if self.get_games_only is not None:
+            try:
+                return bool(self.get_games_only())
+            except Exception:  # noqa: BLE001
+                pass
+        return self._games_only_default
+
+    def _idle_not_game(self, reason: str) -> None:
+        """Clear overlays when FG is not a game — do not OCR desktop/apps."""
+        had = bool(self._tracks)
+        self._tracks.clear()
+        self._last_frame_hash = None
+        self._empty_streak = 0
+
+        def clear() -> None:
+            try:
+                self.overlay.clear()
+                if self.overlay._win is not None:  # noqa: SLF001
+                    self.overlay._win.withdraw()  # noqa: SLF001
+            except Exception:  # noqa: BLE001
+                pass
+
+        # Always drop any leftover pills when leaving a game
+        if had or self.overlay.is_open:
+            self.ui_call(clear)
+        # Rate-limit status spam when sitting on desktop
+        now = time.monotonic()
+        if now >= self._skip_status_cooldown:
+            self._skip_status_cooldown = now + 2.5
+            self._status(f"Авто-перевод: ждёт игру · {reason}")
+
     def _loop(self) -> None:
         while not self._stop.is_set():
             t0 = time.monotonic()
@@ -503,20 +549,25 @@ class AutoTranslateService:
             self._stop.wait(wait)
 
     def _tick(self) -> None:
-        # --- Capture (hide only if needed; never wipe sticky tracks) ---
-        need_hide = True
-        # Peek: PrintWindow of game does not include our overlay → no hide needed
-        # We decide after capture; for mss we must hide first.
+        # --- Capture only game-like FG window (never full desktop / Explorer) ---
+        games_only = self._games_only()
+        # capture_for_auto prefers PrintWindow (no overlay in frame). If it falls
+        # back to mss of the game window rect, hide overlay briefly to avoid OCR of our pills.
+        from src.game_filter import should_auto_translate
 
-        # Optimistic: try capture without hide first via printwindow path inside capture_for_auto
-        # but mss path would include overlay. So: try printwindow only, else hide+mss.
-        from src.capture import capture_foreground_window, capture_primary_monitor
+        allowed, info, reason = should_auto_translate(games_only=games_only)
+        if not allowed:
+            self._idle_not_game(reason)
+            return
 
-        cap = capture_foreground_window()
-        if cap is not None:
-            need_hide = False
-        else:
-            # Full-screen grab would see our labels — hide window briefly, keep tracks
+        cap = capture_for_auto(games_only=games_only)
+        if cap is None:
+            # Game-like FG but capture failed (exclusive fullscreen black, etc.)
+            self._idle_not_game(f"захват недоступен · {reason}")
+            return
+
+        # If capture was mss of the window, overlay might be inside the rect — hide once
+        if str(cap.source).startswith("mss"):
             done = threading.Event()
 
             def hide() -> None:
@@ -524,10 +575,11 @@ class AutoTranslateService:
                 done.set()
 
             self.ui_call(hide)
-            done.wait(timeout=0.8)
+            done.wait(timeout=0.5)
             time.sleep(0.02)
             try:
-                cap = capture_primary_monitor()
+                # Re-capture clean frame after hide
+                cap = capture_for_auto(games_only=games_only)
             finally:
                 done2 = threading.Event()
 
@@ -536,7 +588,10 @@ class AutoTranslateService:
                     done2.set()
 
                 self.ui_call(show)
-                done2.wait(timeout=0.8)
+                done2.wait(timeout=0.5)
+            if cap is None:
+                self._idle_not_game(f"захват недоступен · {reason}")
+                return
 
         if self._stop.is_set():
             return

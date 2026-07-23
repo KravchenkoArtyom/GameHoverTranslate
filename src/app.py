@@ -129,6 +129,8 @@ class GameHoverApp:
             min_chars=config.auto_min_chars,
             ocr_max_width=config.auto_ocr_max_width,
             font_size=config.popup_font_size,
+            games_only=bool(getattr(config, "auto_games_only", True)),
+            get_games_only=lambda: bool(getattr(self.config, "auto_games_only", True)),
             on_status=lambda msg: self._ui(
                 lambda: self._set_status_safe(msg, "#8ab4ff")
             ),
@@ -412,7 +414,7 @@ class GameHoverApp:
         self.auto_var = tk.BooleanVar(value=False)
         tk.Checkbutton(
             opts,
-            text="Авто-перевод поверх текста (live)",
+            text="Авто-перевод (live) · только в играх",
             variable=self.auto_var,
             command=self._on_auto_checkbox,
             bg="#1a1a22",
@@ -440,8 +442,8 @@ class GameHoverApp:
         tips = (
             "1. Выдели область или наведи курсор — OCR + перевод\n"
             "2. Повтор основной комбинации закрывает подпись\n"
-            "3. Лучше Borderless/Windowed (не Exclusive Fullscreen)\n"
-            "4. Настройки — трей «Показать настройки»"
+            "3. Авто-перевод работает только в играх (не на рабочем столе)\n"
+            "4. Лучше Borderless/Windowed (не Exclusive Fullscreen)"
         )
         self.tips_label = tk.Label(
             self.root,
@@ -963,11 +965,22 @@ class GameHoverApp:
             # Stay in tray host so settings don't steal focus
             if not self._tray_mode:
                 self.hide_to_tray()
-            self.status.config(
-                text="Статус: авто-перевод ON · поверх строк на экране",
-                fg="#80d0a0",
-            )
-            self._notify("Авто-перевод", "ON — подписи над текстом. Повтор hotkey = OFF.")
+            games_only = bool(getattr(self.config, "auto_games_only", True))
+            if games_only:
+                self.status.config(
+                    text="Статус: авто ON · только в играх (не рабочий стол)",
+                    fg="#80d0a0",
+                )
+                self._notify(
+                    "Авто-перевод",
+                    "ON — только в играх. На рабочем столе и в браузере пауза. Повтор = OFF.",
+                )
+            else:
+                self.status.config(
+                    text="Статус: авто-перевод ON · любое foreground-окно",
+                    fg="#80d0a0",
+                )
+                self._notify("Авто-перевод", "ON — подписи над текстом. Повтор hotkey = OFF.")
         else:
             self.status.config(text="Статус: авто-перевод OFF", fg="#c8c880")
 

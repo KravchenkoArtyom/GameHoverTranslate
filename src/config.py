@@ -44,6 +44,8 @@ class AppConfig:
     auto_min_chars: int = 2
     # Slightly lower res = faster OCR; sticky tracks hide minor quality loss
     auto_ocr_max_width: int = 1024
+    # Auto-OCR only over game-like foreground windows (never desktop / Explorer / browsers)
+    auto_games_only: bool = True
 
     @classmethod
     def load(cls, path: Path | None = None) -> "AppConfig":

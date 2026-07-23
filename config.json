@@ -20,5 +20,6 @@
   "auto_interval_seconds": 1.2,
   "auto_max_lines": 25,
   "auto_min_chars": 2,
-  "auto_ocr_max_width": 1280
+  "auto_ocr_max_width": 1280,
+  "auto_games_only": true
 }
