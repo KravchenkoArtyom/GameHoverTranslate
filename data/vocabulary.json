@@ -1,5 +1,140 @@
 [
   {
+    "word": "smoke_test_word",
+    "translation": "дымовое",
+    "source_lang": "en",
+    "target_lang": "ru",
+    "context": "smoke",
+    "count": 5,
+    "last_seen": "2026-07-26 14:58"
+  },
+  {
+    "word": "Мепи",
+    "translation": "Mepi",
+    "source_lang": "ru",
+    "target_lang": "en",
+    "context": "Pause Мепи",
+    "count": 1,
+    "last_seen": "2026-07-25 21:22"
+  },
+  {
+    "word": "VI",
+    "translation": "VI",
+    "source_lang": "ru",
+    "target_lang": "en",
+    "context": "A€SiDETT E VI U н",
+    "count": 1,
+    "last_seen": "2026-07-25 21:20"
+  },
+  {
+    "word": "missing",
+    "translation": "отсутствует",
+    "source_lang": "en",
+    "target_lang": "ru",
+    "context": "It's missing a cog.",
+    "count": 1,
+    "last_seen": "2026-07-24 21:20"
+  },
+  {
+    "word": "control",
+    "translation": "контроль",
+    "source_lang": "en",
+    "target_lang": "ru",
+    "context": "Results: Very high affinity. No loss of cognition. Arbitrarily able to control body transformation. Applied cognition control procedure. Sent for observation.",
+    "count": 1,
+    "last_seen": "2026-07-24 20:55"
+  },
+  {
+    "word": "pasture",
+    "translation": "пастбище",
+    "source_lang": "en",
+    "target_lang": "ru",
+    "context": "to pasture.",
+    "count": 1,
+    "last_seen": "2026-07-24 20:54"
+  },
+  {
+    "word": "affinity",
+    "translation": "близость",
+    "source_lang": "en",
+    "target_lang": "ru",
+    "context": "Low affinity.",
+    "count": 1,
+    "last_seen": "2026-07-24 20:54"
+  },
+  {
+    "word": "curiosity",
+    "translation": "любопытство",
+    "source_lang": "en",
+    "target_lang": "ru",
+    "context": "Nay...l should not put on airs. It is my curiosity ties me to this place.",
+    "count": 2,
+    "last_seen": "2026-07-24 20:47"
+  },
+  {
+    "word": "able",
+    "translation": "способный",
+    "source_lang": "en",
+    "target_lang": "ru",
+    "context": "more time, I know I might be able to turn the tides of this battle.",
+    "count": 1,
+    "last_seen": "2026-07-24 20:46"
+  },
+  {
+    "word": "tide",
+    "translation": "прилив",
+    "source_lang": "en",
+    "target_lang": "ru",
+    "context": "e tide",
+    "count": 1,
+    "last_seen": "2026-07-24 20:46"
+  },
+  {
+    "word": "vexing",
+    "translation": "досадный",
+    "source_lang": "en",
+    "target_lang": "ru",
+    "context": "vexing •",
+    "count": 1,
+    "last_seen": "2026-07-24 20:45"
+  },
+  {
+    "word": "Withdraw",
+    "translation": "Отзывать",
+    "source_lang": "en",
+    "target_lang": "ru",
+    "context": "\"Withdraw.\"",
+    "count": 1,
+    "last_seen": "2026-07-24 20:45"
+  },
+  {
+    "word": "Cannibal's",
+    "translation": "Каннибал",
+    "source_lang": "en",
+    "target_lang": "ru",
+    "context": "Otto's Mill Cannibal's Plunder",
+    "count": 1,
+    "last_seen": "2026-07-24 15:06"
+  },
+  {
+    "word": "Merchant",
+    "translation": "Торговец",
+    "source_lang": "en",
+    "target_lang": "ru",
+    "context": "Merchant",
+    "count": 2,
+    "last_seen": "2026-07-24 15:02"
+  },
+  {
+    "word": "If",
+    "translation": "Если",
+    "source_lang": "en",
+    "target_lang": "ru",
+    "context": "The fungal colony is spread out under the entire village. When you take the Baker incident into account, the hosts of the mutamxcete are part of a network of consciousnéses. If that network is linked ",
+    "count": 1,
+    "last_seen": "2026-07-24 14:12"
+  },
+  {
     "word": "pump-action",
     "translation": "помповый",
     "source_lang": "en",

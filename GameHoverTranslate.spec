@@ -7,12 +7,17 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 block_cipher = None
 root = Path(SPECPATH)
+packaging = root / "packaging"
+version_info = packaging / "version_info.txt"
 
 datas = [
     (str(root / "config.json"), "."),
     (str(root / "assets" / "icon.ico"), "assets"),
+    (str(root / "assets" / "icon_256.png"), "assets"),
+    (str(root / "assets" / "icon_preview.png"), "assets"),
 ]
 if (root / "data").exists():
+    # Bundle seed dictionaries (user copies live next to exe after packaging)
     datas.append((str(root / "data"), "data"))
 
 # Collect winrt / winocr / pystray fully
@@ -22,6 +27,7 @@ hiddenimports = [
     "pystray._win32",
     "deep_translator",
     "deep_translator.google",
+    "deep_translator.mymemory",
     "certifi",
     "winocr",
     "mss",
@@ -98,6 +104,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=str(root / "assets" / "icon.ico"),
+    version=str(version_info) if version_info.exists() else None,
 )
 
 coll = COLLECT(

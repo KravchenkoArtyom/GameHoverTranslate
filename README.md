@@ -12,6 +12,24 @@ run.bat
 
 Сборка exe: `build_exe.bat` → папка `dist/GameHoverTranslate/`.
 
+После сборки внутри релиза:
+
+```
+dist/GameHoverTranslate/
+  GameHoverTranslate.exe
+  README.txt
+  Создать ярлык на рабочий стол.bat
+  config.json
+  assets/          # иконка (multi-size .ico)
+  data/            # словари, vocabulary, mt_cache.json (кэш переводов)
+  logs/            # логи при работе
+  _internal/       # runtime PyInstaller
+```
+
+Производительность: один OCR-проход, параллельный MT строк, disk-кэш фраз в `data/mt_cache.json`, hash-skip для presence-watch и auto.
+
+Иконку пересобрать: `scripts\generate_icon.py` (или с AI-мастером: `scripts\generate_icon.py assets\icon_master_src.jpg`).
+
 Требования: **Windows**, Python 3.x (для запуска из исходников), языковые пакеты OCR Windows для нужных языков.
 
 ## Хоткеи по умолчанию
@@ -45,7 +63,7 @@ run.bat
 - Python, **tkinter**
 - **Windows OCR** (`winocr`)
 - Захват: **mss**, `PrintWindow`
-- Перевод: Google через `deep-translator` + локальный словарь
+- Перевод: Google → MyMemory fallback через `deep-translator` + локальный словарь
 - Глобальные хоткеи: Win32 `RegisterHotKey` + poll
 - Трей: `pystray`
 

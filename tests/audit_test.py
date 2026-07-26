@@ -150,8 +150,10 @@ def t_capture() -> None:
 
     from src.capture import capture_around_cursor, preprocess_for_ocr
 
-    x, y = Controller().position
+    pos = Controller().position
+    x, y = pos if pos is not None else (100, 100)
     cap = capture_around_cursor(int(x), int(y), 200, 80)
+
     assert cap.image.size[0] > 0 and cap.image.size[1] > 0
     dark = Image.new("RGB", (100, 40), (10, 10, 10))
     d = ImageDraw.Draw(dark)

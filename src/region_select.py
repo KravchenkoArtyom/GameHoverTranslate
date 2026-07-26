@@ -100,7 +100,7 @@ class RegionSelector:
             shot.width // 2,
             40,
             text="Выдели текст ЛКМ  ·  Esc — отмена",
-            fill="#e8ecff",
+            fill="#e8ecf4",
             font=("Segoe UI", 14, "bold"),
         )
 
@@ -165,7 +165,7 @@ class RegionSelector:
             event.x,
             event.y,
             outline="",
-            fill="#6ea8fe",
+            fill="#5b9dff",
             stipple="gray50",
         )
         self._rect_id = self._canvas.create_rectangle(
@@ -173,7 +173,7 @@ class RegionSelector:
             event.y,
             event.x,
             event.y,
-            outline="#8ab4ff",
+            outline="#7ab0ff",
             width=2,
         )
         if self._hint_id is not None:

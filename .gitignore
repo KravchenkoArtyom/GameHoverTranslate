@@ -28,11 +28,14 @@ out.log
 app.log
 launch_err.txt
 launch_out.txt
+logs/
 
 # Local data that may grow / be personal
 # Keep core dictionary templates if needed; ignore runtime dumps if any
 # data/user_dict.json
 # data/vocabulary.json
+data/mt_cache.json
+data/mt_cache.tmp
 
 # PyInstaller leftover
 *.pkg

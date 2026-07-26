@@ -10,10 +10,18 @@ import ctypes
 import logging
 import os
 import sys
+import time
 from ctypes import wintypes
 from dataclasses import dataclass
 
 log = logging.getLogger("ght")
+
+# Short-lived FG decision cache (auto tick + capture share this)
+_FG_CACHE_TTL = 0.18
+_fg_cache_at = 0.0
+_fg_cache_hwnd: int = 0
+_fg_cache_games_only: bool | None = None
+_fg_cache_val: tuple[bool, object | None, str] | None = None
 
 # Window classes that are never a game
 _SHELL_CLASSES = frozenset(
@@ -311,26 +319,26 @@ def _own_pid() -> int:
 def _window_coverage(info: ForegroundInfo) -> float:
     """Largest fraction of any physical monitor covered by the window (0..1)."""
     try:
-        import mss
+        from src.capture import _mss
 
         best = 0.0
-        with mss.mss() as sct:
-            # monitors[0] is virtual all; 1..n are physical
-            mons = sct.monitors[1:] if len(sct.monitors) > 1 else sct.monitors
-            for mon in mons:
-                mw = max(1, int(mon["width"]))
-                mh = max(1, int(mon["height"]))
-                mon_area = mw * mh
-                ml, mt = int(mon["left"]), int(mon["top"])
-                mr, mb = ml + mw, mt + mh
-                il = max(info.left, ml)
-                it = max(info.top, mt)
-                ir = min(info.left + info.width, mr)
-                ib = min(info.top + info.height, mb)
-                if ir <= il or ib <= it:
-                    continue
-                inter = (ir - il) * (ib - it)
-                best = max(best, inter / mon_area)
+        sct = _mss()
+        # monitors[0] is virtual all; 1..n are physical
+        mons = sct.monitors[1:] if len(sct.monitors) > 1 else sct.monitors
+        for mon in mons:
+            mw = max(1, int(mon["width"]))
+            mh = max(1, int(mon["height"]))
+            mon_area = mw * mh
+            ml, mt = int(mon["left"]), int(mon["top"])
+            mr, mb = ml + mw, mt + mh
+            il = max(info.left, ml)
+            it = max(info.top, mt)
+            ir = min(info.left + info.width, mr)
+            ib = min(info.top + info.height, mb)
+            if ir <= il or ib <= it:
+                continue
+            inter = (ir - il) * (ib - it)
+            best = max(best, inter / mon_area)
         return best
     except Exception as exc:  # noqa: BLE001
         log.debug("coverage calc failed: %s", exc)
@@ -418,26 +426,52 @@ def should_auto_translate(*, games_only: bool = True) -> tuple[bool, ForegroundI
     Returns (allowed, info, reason).
     reason is a short status fragment for UI/logs.
     """
+    global _fg_cache_at, _fg_cache_hwnd, _fg_cache_games_only, _fg_cache_val
+
+    # Fast path: same FG hwnd + policy within TTL (avoids process path + coverage)
+    user32 = _user32()
+    hwnd_now = int(user32.GetForegroundWindow() or 0)
+    now = time.monotonic()
+    if (
+        _fg_cache_val is not None
+        and _fg_cache_games_only is not None
+        and _fg_cache_games_only == bool(games_only)
+        and hwnd_now
+        and hwnd_now == _fg_cache_hwnd
+        and (now - _fg_cache_at) < _FG_CACHE_TTL
+    ):
+        allowed, info, reason = _fg_cache_val
+        return allowed, info if isinstance(info, ForegroundInfo) else None, reason
+
     info = get_foreground_info()
     if info is None:
-        return False, None, "нет foreground-окна"
-
-    if is_game_like(info, games_only=games_only):
+        result: tuple[bool, ForegroundInfo | None, str] = (
+            False,
+            None,
+            "нет foreground-окна",
+        )
+    elif is_game_like(info, games_only=games_only):
         label = info.process_name or f"hwnd={info.hwnd}"
-        return True, info, f"игра: {label}"
+        result = (True, info, f"игра: {label}")
+    elif not games_only:
+        result = (True, info, info.process_name or "window")
+    else:
+        # Friendly reason for status line
+        name = info.process_name or info.class_name or "окно"
+        if (info.class_name or "") in _SHELL_CLASSES or name == "explorer.exe":
+            result = (False, info, "рабочий стол / проводник")
+        elif name in _DESKTOP_APP_PROCESSES:
+            result = (False, info, f"не игра: {name}")
+        elif name in _SHELL_PROCESSES or name in _OWN_PROCESSES:
+            result = (False, info, f"системное: {name}")
+        else:
+            result = (False, info, f"не игра: {name} ({info.width}x{info.height})")
 
-    if not games_only:
-        return True, info, info.process_name or "window"
-
-    # Friendly reason for status line
-    name = info.process_name or info.class_name or "окно"
-    if (info.class_name or "") in _SHELL_CLASSES or name == "explorer.exe":
-        return False, info, "рабочий стол / проводник"
-    if name in _DESKTOP_APP_PROCESSES:
-        return False, info, f"не игра: {name}"
-    if name in _SHELL_PROCESSES or name in _OWN_PROCESSES:
-        return False, info, f"системное: {name}"
-    return False, info, f"не игра: {name} ({info.width}x{info.height})"
+    _fg_cache_at = now
+    _fg_cache_hwnd = int(info.hwnd) if info is not None else hwnd_now
+    _fg_cache_games_only = bool(games_only)
+    _fg_cache_val = result
+    return result
 
 
 # Pure helpers for tests (no Win32)

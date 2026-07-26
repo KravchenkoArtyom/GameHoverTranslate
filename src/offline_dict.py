@@ -4,11 +4,13 @@ import json
 import threading
 from pathlib import Path
 
-from src.config import ROOT
+from src.paths import data_dir, resource_root, safe_save_json
 
-DATA_DIR = ROOT / "data"
+DATA_DIR = data_dir()
+# Prefer writable user data; seed may also live in bundled resources
 CORE_PATH = DATA_DIR / "en_ru_core.json"
 USER_PATH = DATA_DIR / "user_dict.json"
+_BUNDLED_CORE = resource_root() / "data" / "en_ru_core.json"
 
 
 # Compact built-in seed for game UI / common English (used if file missing)
@@ -259,21 +261,21 @@ class OfflineDictionary:
         self._user = self._load_user()
 
     def _load_core(self) -> dict[str, str]:
-        if CORE_PATH.exists():
+        for path in (CORE_PATH, _BUNDLED_CORE):
+            if not path.exists():
+                continue
             try:
-                data = json.loads(CORE_PATH.read_text(encoding="utf-8"))
+                data = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(data, dict):
-                    return {str(k).lower(): str(v) for k, v in data.items()}
+                    core = {str(k).lower(): str(v) for k, v in data.items()}
+                    # Ensure editable copy under user data/
+                    if path != CORE_PATH and not CORE_PATH.exists():
+                        safe_save_json(CORE_PATH, data, indent=2)
+                    return core
             except (OSError, json.JSONDecodeError):
-                pass
+                continue
         # Write seed for user editing
-        try:
-            CORE_PATH.write_text(
-                json.dumps(_SEED_EN_RU, ensure_ascii=False, indent=2, sort_keys=True),
-                encoding="utf-8",
-            )
-        except OSError:
-            pass
+        safe_save_json(CORE_PATH, _SEED_EN_RU, indent=2)
         return dict(_SEED_EN_RU)
 
     def _load_user(self) -> dict[str, str]:
@@ -288,13 +290,8 @@ class OfflineDictionary:
         return {}
 
     def _save_user(self) -> None:
-        try:
-            USER_PATH.write_text(
-                json.dumps(self._user, ensure_ascii=False, indent=2, sort_keys=True),
-                encoding="utf-8",
-            )
-        except OSError:
-            pass
+        safe_save_json(USER_PATH, self._user, indent=2)
+
 
     @staticmethod
     def _pair_key(source: str, target: str, word: str) -> str:

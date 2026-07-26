@@ -6,9 +6,52 @@ from typing import Any
 
 from PIL import Image, ImageDraw
 
+from src.paths import icon_ico_path, icon_png_path
+
 
 def make_tray_image(size: int = 64) -> Image.Image:
-    """Simple brand icon for the notification area."""
+    """Brand icon for the notification area (file asset, else drawn fallback)."""
+    for loader in (_load_png, _load_ico):
+        im = loader(size)
+        if im is not None:
+            return im
+    return _draw_fallback(size)
+
+
+def _load_png(size: int) -> Image.Image | None:
+    path = icon_png_path()
+    if path is None:
+        return None
+    try:
+        im = Image.open(path).convert("RGBA")
+        return im.resize((size, size), Image.Resampling.LANCZOS)
+    except OSError:
+        return None
+
+
+def _load_ico(size: int) -> Image.Image | None:
+    path = icon_ico_path()
+    if path is None:
+        return None
+    try:
+        im = Image.open(path)
+        # Prefer largest frame then scale
+        best = im
+        try:
+            i = 0
+            while True:
+                im.seek(i)
+                if im.size[0] >= size:
+                    best = im.copy()
+                i += 1
+        except EOFError:
+            pass
+        return best.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+    except OSError:
+        return None
+
+
+def _draw_fallback(size: int) -> Image.Image:
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     margin = size // 10
@@ -19,7 +62,6 @@ def make_tray_image(size: int = 64) -> Image.Image:
         outline=(138, 180, 255, 255),
         width=max(2, size // 32),
     )
-    # stylized "T"
     cx, cy = size // 2, size // 2
     bar_w = size // 2
     bar_h = max(3, size // 12)

@@ -5,7 +5,7 @@ import sys
 import threading
 import tkinter as tk
 from collections.abc import Callable
-from tkinter import messagebox, ttk
+from tkinter import messagebox
 
 from PIL import Image
 
@@ -25,9 +25,24 @@ from src.logutil import setup_logging
 from src.ocr_engine import OcrEngine, pick_focus_word
 from src.offline_dict import OfflineDictionary
 from src.overlay import OverlayPopup, PopupLabel
+from src.placement import PLACEMENT_LABELS, normalize_placement
 from src.region_select import RegionSelection, RegionSelector
+from src.theme import T, font
 from src.tray_icon import TrayController
 from src.translator import Translator
+from src.ui_widgets import (
+    AccentButton,
+    Card,
+    DangerButton,
+    FieldLabel,
+    GhostButton,
+    PillButton,
+    SuccessButton,
+    ThemedCheck,
+    apply_ttk_styles,
+    chip,
+    make_combo,
+)
 from src.vocabulary import VocabularyBook
 
 log = setup_logging()
@@ -50,9 +65,41 @@ def _beep() -> None:
         pass
 
 
+def _apply_tk_icon(root: tk.Misc) -> None:
+    """Set window/taskbar icon from assets (ICO preferred on Windows)."""
+    try:
+        from src.paths import icon_ico_path, icon_png_path
+
+        ico = icon_ico_path()
+        if ico is not None:
+            try:
+                root.iconbitmap(default=str(ico))  # type: ignore[attr-defined]
+            except Exception:
+                try:
+                    root.iconbitmap(str(ico))  # type: ignore[attr-defined]
+                except Exception:
+                    pass
+        png = icon_png_path()
+        if png is not None:
+            try:
+                img = tk.PhotoImage(file=str(png))
+                root.iconphoto(True, img)  # type: ignore[attr-defined]
+                # Keep reference so Tk doesn't GC the image
+                setattr(root, "_ght_icon_photo", img)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
 class GameHoverApp:
-    def __init__(self, config: AppConfig) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        single_instance: object | None = None,
+    ) -> None:
         self.config = config
+        self._single_instance = single_instance
         self.offline = OfflineDictionary()
         self.vocab = VocabularyBook()
         self.ocr = OcrEngine(lang=config.source_lang if config.source_lang != AUTO_CODE else "en")
@@ -88,11 +135,12 @@ class GameHoverApp:
         self.root = tk.Tk()
         self.root.title("Game Hover Translate")
         self.root.resizable(False, False)
-        self.root.configure(bg="#121218")
+        self.root.configure(bg=T.bg)
         self.root.protocol("WM_DELETE_WINDOW", self._on_window_close)
+        _apply_tk_icon(self.root)
         # Always open centered on the PRIMARY monitor (avoid off-screen)
         self.root.update_idletasks()
-        ww, wh = 500, 680
+        ww, wh = T.window_w, T.window_h
         try:
             sw = self.root.winfo_screenwidth()
             sh = self.root.winfo_screenheight()
@@ -111,6 +159,7 @@ class GameHoverApp:
             max_width=config.popup_max_width,
             auto_hide_seconds=config.auto_hide_seconds,
             on_close=self._on_popup_closed,
+            placement=getattr(config, "popup_placement", "above"),
         )
         self.region_selector = RegionSelector(
             self.root,
@@ -132,9 +181,11 @@ class GameHoverApp:
             games_only=bool(getattr(config, "auto_games_only", True)),
             get_games_only=lambda: bool(getattr(self.config, "auto_games_only", True)),
             on_status=lambda msg: self._ui(
-                lambda: self._set_status_safe(msg, "#8ab4ff")
+                lambda: self._set_status_safe(msg, T.info)
             ),
             ui_call=self._ui,
+            placement=getattr(config, "popup_placement", "above"),
+            get_placement=lambda: getattr(self.config, "popup_placement", "above"),
         )
 
         self._build_ui()
@@ -152,12 +203,38 @@ class GameHoverApp:
             self.root.after(50, self._force_show_window)
             self.root.after(400, self._force_show_window)
 
+        # Second shortcut click → show this instance (see SingleInstance)
+        if self._single_instance is not None:
+            self.root.after(500, self._poll_secondary_launch)
+
         log.info("App initialized (start_in_tray=%s)", config.start_in_tray)
+
+    def _poll_secondary_launch(self) -> None:
+        """If user starts a second copy, bring this one to front instead."""
+        if self._closed:
+            return
+        try:
+            si = self._single_instance
+            if si is not None and getattr(si, "poll_wake", None) and si.poll_wake():
+                log.info("Secondary launch detected — showing primary window")
+                self.show_from_tray()
+                self._notify(
+                    "Game Hover Translate",
+                    "Уже запущено — открыто окно настроек",
+                )
+                self._status("Уже было запущено · окно открыто", T.info)
+        except Exception:  # noqa: BLE001
+            log.exception("poll secondary launch")
+        try:
+            if not self._closed:
+                self.root.after(700, self._poll_secondary_launch)
+        except (RuntimeError, tk.TclError):
+            pass
 
     def _force_show_window(self) -> None:
         try:
             # Re-center in case of multi-monitor weirdness
-            ww, wh = 500, 680
+            ww, wh = T.window_w, T.window_h
             sw = self.root.winfo_screenwidth()
             sh = self.root.winfo_screenheight()
             sx = max(0, (sw - ww) // 2)
@@ -200,23 +277,7 @@ class GameHoverApp:
             pass
 
     def _style_ttk(self) -> None:
-        style = ttk.Style(self.root)
-        try:
-            style.theme_use("clam")
-        except tk.TclError:
-            pass
-        style.configure(
-            "Lang.TCombobox",
-            fieldbackground="#1a1a22",
-            background="#1a1a22",
-            foreground="#e0e0e8",
-            arrowcolor="#8ab4ff",
-        )
-        style.map(
-            "Lang.TCombobox",
-            fieldbackground=[("readonly", "#1a1a22")],
-            foreground=[("readonly", "#e0e0e8")],
-        )
+        apply_ttk_styles(self.root)
 
     def _ui(self, fn: Callable[[], None]) -> None:
         if self._closed:
@@ -237,10 +298,19 @@ class GameHoverApp:
         except (RuntimeError, tk.TclError):
             pass
 
-    def _set_status_safe(self, msg: str, color: str = "#808090") -> None:
+    def _set_status_safe(self, msg: str, color: str = "") -> None:
+        color = color or T.text_muted
         try:
             if hasattr(self, "status") and self.status.winfo_exists():
-                self.status.config(text=f"Статус: {msg}", fg=color)
+                self.status.config(text=msg, fg=color)
+        except tk.TclError:
+            pass
+
+    def _status(self, msg: str, color: str = "") -> None:
+        """Update footer status (without the legacy 'Статус:' prefix clutter)."""
+        try:
+            if hasattr(self, "status") and self.status.winfo_exists():
+                self.status.config(text=msg, fg=color or T.text_muted)
         except tk.TclError:
             pass
 
@@ -253,34 +323,125 @@ class GameHoverApp:
                 pass
 
     def _build_ui(self) -> None:
-        pad = {"padx": 16, "pady": 3}
-        title = tk.Label(
-            self.root,
+        """Modern card-based settings shell with scrollable body."""
+        px = T.pad_x
+
+        # ── Header (fixed) ──────────────────────────────────────
+        header = tk.Frame(self.root, bg=T.bg)
+        header.pack(fill="x", padx=px, pady=(14, 2))
+
+        title_col = tk.Frame(header, bg=T.bg)
+        title_col.pack(side="left", fill="x", expand=True)
+
+        tk.Label(
+            title_col,
             text="Game Hover Translate",
-            bg="#121218",
-            fg="#8ab4ff",
-            font=("Segoe UI", 16, "bold"),
+            bg=T.bg,
+            fg=T.text,
+            font=font(15, bold=True),
+            anchor="w",
+        ).pack(anchor="w")
+        tk.Label(
+            title_col,
+            text="OCR-перевод с экрана · работает в фоне из трея",
+            bg=T.bg,
+            fg=T.text_secondary,
+            font=font(9),
+            anchor="w",
+        ).pack(anchor="w", pady=(1, 0))
+
+        GhostButton(
+            header,
+            text="В трей",
+            command=self.hide_to_tray,
+            padx=12,
+            pady=5,
+        ).pack(side="right", padx=(8, 0))
+
+        # ── Footer first (side=bottom) so shell can expand above it ──
+        footer = tk.Frame(
+            self.root, bg=T.bg, highlightbackground=T.border_soft, highlightthickness=1
         )
-        title.pack(anchor="w", padx=16, pady=(12, 2))
+        footer.pack(fill="x", side="bottom")
+        foot_inner = tk.Frame(footer, bg=T.bg)
+        foot_inner.pack(fill="x", padx=px, pady=10)
 
-        tk.Label(
-            self.root,
-            text="Если окна не видно — смотри значок в трее (возле часов)",
-            bg="#121218",
-            fg="#a0a0b0",
-            font=("Segoe UI", 10),
+        self.status = tk.Label(
+            foot_inner,
+            text="Загрузка…",
+            bg=T.bg,
+            fg=T.text_muted,
+            font=font(9),
+            anchor="w",
+            wraplength=T.window_w - 120,
             justify="left",
-        ).pack(anchor="w", **pad)
+        )
+        self.status.pack(side="left", fill="x", expand=True)
 
-        lang_frame = tk.Frame(self.root, bg="#1a1a22")
-        lang_frame.pack(fill="x", padx=16, pady=(6, 4))
+        DangerButton(
+            foot_inner,
+            text="Выход",
+            command=self.quit_app,
+            padx=14,
+            pady=6,
+        ).pack(side="right")
 
-        tk.Label(
-            lang_frame, text="Язык в игре", bg="#1a1a22", fg="#808090", font=("Segoe UI", 9)
-        ).grid(row=0, column=0, sticky="w", padx=10, pady=(8, 2))
-        tk.Label(
-            lang_frame, text="Язык перевода", bg="#1a1a22", fg="#808090", font=("Segoe UI", 9)
-        ).grid(row=0, column=2, sticky="w", padx=10, pady=(8, 2))
+        # ── Scrollable body ─────────────────────────────────────
+        shell = tk.Frame(self.root, bg=T.bg)
+        shell.pack(fill="both", expand=True)
+
+        canvas = tk.Canvas(shell, bg=T.bg, highlightthickness=0, bd=0)
+        vsb = tk.Scrollbar(
+            shell,
+            orient="vertical",
+            command=canvas.yview,
+            troughcolor=T.bg,
+            bg=T.surface_3,
+            activebackground=T.accent_dim,
+            width=10,
+            bd=0,
+            highlightthickness=0,
+        )
+        canvas.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y", padx=(0, 2), pady=2)
+        canvas.pack(side="left", fill="both", expand=True)
+
+        content = tk.Frame(canvas, bg=T.bg)
+        content_id = canvas.create_window((0, 0), window=content, anchor="nw")
+
+        def _sync_scroll(_event: object | None = None) -> None:
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        def _sync_width(event: tk.Event) -> None:
+            canvas.itemconfigure(content_id, width=max(1, event.width))
+
+        content.bind("<Configure>", _sync_scroll)
+        canvas.bind("<Configure>", _sync_width)
+
+        def _on_mousewheel(event: tk.Event) -> None:
+            # Windows: event.delta is ±120
+            try:
+                canvas.yview_scroll(int(-event.delta / 120), "units")
+            except tk.TclError:
+                pass
+
+        def _bind_wheel(_e: object | None = None) -> None:
+            canvas.bind_all("<MouseWheel>", _on_mousewheel)
+
+        def _unbind_wheel(_e: object | None = None) -> None:
+            try:
+                canvas.unbind_all("<MouseWheel>")
+            except tk.TclError:
+                pass
+
+        canvas.bind("<Enter>", _bind_wheel)
+        canvas.bind("<Leave>", _unbind_wheel)
+        self.root.bind("<Destroy>", lambda _e: _unbind_wheel(), add="+")
+
+        # ── Languages card ──────────────────────────────────────
+        lang_card = Card(content, title="Языки", subtitle="игра → перевод")
+        lang_card.pack(fill="x", padx=px, pady=(8, 5))
+        body = lang_card.body
 
         src_default = self._label_by_source.get(
             normalize_code(self.config.source_lang),
@@ -298,54 +459,100 @@ class GameHoverApp:
         self.source_var = tk.StringVar(value=src_default)
         self.target_var = tk.StringVar(value=tgt_default)
 
-        self.source_combo = ttk.Combobox(
-            lang_frame,
-            textvariable=self.source_var,
-            values=self._source_labels,
-            state="readonly",
-            width=26,
-            style="Lang.TCombobox",
-        )
-        self.source_combo.grid(row=1, column=0, sticky="ew", padx=(10, 4), pady=(0, 8))
-        self.source_combo.bind("<<ComboboxSelected>>", self._on_langs_changed)
+        row = tk.Frame(body, bg=T.surface)
+        row.pack(fill="x")
+        row.columnconfigure(0, weight=1)
+        row.columnconfigure(2, weight=1)
 
-        tk.Button(
-            lang_frame,
+        left = tk.Frame(row, bg=T.surface)
+        left.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        FieldLabel(left, "Язык в игре", bg=T.surface).pack(anchor="w")
+        self.source_combo = make_combo(
+            left, self.source_var, self._source_labels, self._on_langs_changed, width=20
+        )
+        self.source_combo.pack(fill="x", pady=(4, 0))
+
+        mid = tk.Frame(row, bg=T.surface)
+        mid.grid(row=0, column=1, padx=6)
+        PillButton(
+            mid,
             text="⇄",
             command=self._swap_languages,
-            bg="#2a3a5c",
-            fg="#ffffff",
-            relief="flat",
-            width=3,
-            cursor="hand2",
-            font=("Segoe UI", 12, "bold"),
-        ).grid(row=1, column=1, padx=4, pady=(0, 8))
+            bg=T.accent_dim,
+            fg=T.text,
+            hover_bg=T.accent,
+            hover_fg=T.text_inverse,
+            bold=True,
+            size=12,
+            padx=10,
+            pady=6,
+        ).pack(pady=(14, 0))
 
-        self.target_combo = ttk.Combobox(
-            lang_frame,
-            textvariable=self.target_var,
-            values=self._target_labels,
-            state="readonly",
-            width=26,
-            style="Lang.TCombobox",
+        right = tk.Frame(row, bg=T.surface)
+        right.grid(row=0, column=2, sticky="ew", padx=(4, 0))
+        FieldLabel(right, "Язык перевода", bg=T.surface).pack(anchor="w")
+        self.target_combo = make_combo(
+            right, self.target_var, self._target_labels, self._on_langs_changed, width=20
         )
-        self.target_combo.grid(row=1, column=2, sticky="ew", padx=(4, 10), pady=(0, 8))
-        self.target_combo.bind("<<ComboboxSelected>>", self._on_langs_changed)
-        lang_frame.columnconfigure(0, weight=1)
-        lang_frame.columnconfigure(2, weight=1)
+        self.target_combo.pack(fill="x", pady=(4, 0))
 
         self.pair_label = tk.Label(
-            self.root, text="", bg="#121218", fg="#b8f0c8", font=("Segoe UI", 9), anchor="w"
+            body,
+            text="",
+            bg=T.surface,
+            fg=T.mint,
+            font=font(9),
+            anchor="w",
         )
-        self.pair_label.pack(fill="x", padx=16)
+        self.pair_label.pack(fill="x", pady=(10, 0))
         self._refresh_pair_label()
 
-        opts = tk.Frame(self.root, bg="#1a1a22")
-        opts.pack(fill="x", padx=16, pady=6)
+        self.ocr_warn = tk.Label(
+            body,
+            text="",
+            bg=T.surface,
+            fg=T.warn,
+            font=font(8),
+            anchor="w",
+            wraplength=T.window_w - 64,
+            justify="left",
+        )
+        self.ocr_warn.pack(fill="x", pady=(6, 0))
 
-        tk.Label(
-            opts, text="Режим перевода", bg="#1a1a22", fg="#808090", font=("Segoe UI", 9)
-        ).grid(row=0, column=0, sticky="w", padx=10, pady=(8, 2))
+        # ── Quick actions ───────────────────────────────────────
+        act_card = Card(content, title="Действия")
+        act_card.pack(fill="x", padx=px, pady=5)
+        actions = tk.Frame(act_card.body, bg=T.surface)
+        actions.pack(fill="x")
+
+        primary = [
+            ("Выделить", lambda: self.trigger_region_select(keep_window=True), "accent"),
+            ("Под курсором", self.trigger_translate, "accent"),
+            ("Авто ON/OFF", self.toggle_auto_translate, "success"),
+        ]
+        secondary = [
+            ("История", self.show_vocabulary, "ghost"),
+            ("Проверка", self.trigger_self_test, "ghost"),
+        ]
+
+        row1 = tk.Frame(actions, bg=T.surface)
+        row1.pack(fill="x")
+        for i, (text, cmd, kind) in enumerate(primary):
+            cls = SuccessButton if kind == "success" else AccentButton
+            btn = cls(row1, text=text, command=cmd, padx=12, pady=8)
+            btn.pack(side="left", padx=(0 if i == 0 else 5, 0), fill="x", expand=True)
+
+        row2 = tk.Frame(actions, bg=T.surface)
+        row2.pack(fill="x", pady=(6, 0))
+        for i, (text, cmd, _kind) in enumerate(secondary):
+            GhostButton(row2, text=text, command=cmd, padx=12, pady=6).pack(
+                side="left", padx=(0 if i == 0 else 5, 0), fill="x", expand=True
+            )
+
+        # ── Options card ────────────────────────────────────────
+        opts_card = Card(content, title="Параметры")
+        opts_card.pack(fill="x", padx=px, pady=5)
+        opts = opts_card.body
 
         mode_labels = {
             "both": "Слово + фраза",
@@ -357,169 +564,106 @@ class GameHoverApp:
         self.mode_var = tk.StringVar(
             value=mode_labels.get(self.config.translate_mode, mode_labels["both"])
         )
-        mode_combo = ttk.Combobox(
-            opts,
-            textvariable=self.mode_var,
-            values=list(mode_labels.values()),
-            state="readonly",
-            width=22,
-            style="Lang.TCombobox",
+
+        self._place_by_label = {v: k for k, v in PLACEMENT_LABELS.items()}
+        self._label_by_place = dict(PLACEMENT_LABELS)
+        place_code = normalize_placement(
+            getattr(self.config, "popup_placement", None) or "above"
         )
-        mode_combo.grid(row=1, column=0, sticky="w", padx=10, pady=(0, 8))
-        mode_combo.bind("<<ComboboxSelected>>", self._on_mode_changed)
+        self.place_var = tk.StringVar(
+            value=self._label_by_place.get(place_code, self._label_by_place["above"])
+        )
+
+        grid = tk.Frame(opts, bg=T.surface)
+        grid.pack(fill="x")
+        grid.columnconfigure(0, weight=1)
+        grid.columnconfigure(1, weight=1)
+
+        FieldLabel(grid, "Режим перевода", bg=T.surface).grid(
+            row=0, column=0, sticky="w", padx=(0, 8)
+        )
+        FieldLabel(grid, "Место подписи", bg=T.surface).grid(
+            row=0, column=1, sticky="w", padx=(8, 0)
+        )
+        make_combo(
+            grid, self.mode_var, list(mode_labels.values()), self._on_mode_changed, width=18
+        ).grid(row=1, column=0, sticky="ew", padx=(0, 8), pady=(4, 10))
+        make_combo(
+            grid,
+            self.place_var,
+            list(PLACEMENT_LABELS.values()),
+            self._on_placement_changed,
+            width=18,
+        ).grid(row=1, column=1, sticky="ew", padx=(8, 0), pady=(4, 10))
 
         self.close_tray_var = tk.BooleanVar(value=self.config.close_to_tray)
         self.offline_var = tk.BooleanVar(value=self.config.prefer_offline_dict)
         self.vocab_var = tk.BooleanVar(value=self.config.save_vocabulary)
-
-        tk.Checkbutton(
-            opts,
-            text="Сворачивать в трей (крестик)",
-            variable=self.close_tray_var,
-            command=self._on_options_changed,
-            bg="#1a1a22",
-            fg="#e0e0e8",
-            selectcolor="#2a2a35",
-            activebackground="#1a1a22",
-            activeforeground="#ffffff",
-            font=("Segoe UI", 9),
-        ).grid(row=1, column=1, sticky="w", padx=8, pady=(0, 8))
-
-        tk.Checkbutton(
-            opts,
-            text="Офлайн-словарь",
-            variable=self.offline_var,
-            command=self._on_options_changed,
-            bg="#1a1a22",
-            fg="#e0e0e8",
-            selectcolor="#2a2a35",
-            activebackground="#1a1a22",
-            activeforeground="#ffffff",
-            font=("Segoe UI", 9),
-        ).grid(row=2, column=0, sticky="w", padx=10, pady=(0, 8))
-
-        tk.Checkbutton(
-            opts,
-            text="Сохранять историю слов",
-            variable=self.vocab_var,
-            command=self._on_options_changed,
-            bg="#1a1a22",
-            fg="#e0e0e8",
-            selectcolor="#2a2a35",
-            activebackground="#1a1a22",
-            activeforeground="#ffffff",
-            font=("Segoe UI", 9),
-        ).grid(row=2, column=1, sticky="w", padx=8, pady=(0, 8))
-
         self.auto_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(
-            opts,
-            text="Авто-перевод (live) · только в играх",
-            variable=self.auto_var,
-            command=self._on_auto_checkbox,
-            bg="#1a1a22",
-            fg="#b8f0c8",
-            selectcolor="#2a2a35",
-            activebackground="#1a1a22",
-            activeforeground="#ffffff",
-            font=("Segoe UI", 9, "bold"),
-        ).grid(row=3, column=0, columnspan=2, sticky="w", padx=10, pady=(0, 8))
 
-        self.ocr_warn = tk.Label(
-            self.root,
-            text="",
-            bg="#121218",
-            fg="#ffcc80",
-            font=("Segoe UI", 9),
-            anchor="w",
-            wraplength=440,
-            justify="left",
-        )
-        self.ocr_warn.pack(fill="x", padx=16, pady=(2, 0))
+        checks = tk.Frame(opts, bg=T.surface)
+        checks.pack(fill="x")
+        ThemedCheck(
+            checks,
+            "Сворачивать в трей (крестик)",
+            self.close_tray_var,
+            self._on_options_changed,
+        ).pack(anchor="w")
+        ThemedCheck(
+            checks,
+            "Офлайн-словарь сначала",
+            self.offline_var,
+            self._on_options_changed,
+        ).pack(anchor="w", pady=(2, 0))
+        ThemedCheck(
+            checks,
+            "Сохранять историю слов",
+            self.vocab_var,
+            self._on_options_changed,
+        ).pack(anchor="w", pady=(2, 0))
+        ThemedCheck(
+            checks,
+            "Авто-перевод (live) · только в играх",
+            self.auto_var,
+            self._on_auto_checkbox,
+            accent=True,
+        ).pack(anchor="w", pady=(6, 0))
 
-        self._build_hotkey_ui()
+        # ── Hotkeys ─────────────────────────────────────────────
+        self._build_hotkey_ui(parent=content)
 
+        # ── Tips ────────────────────────────────────────────────
+        tips_card = Card(content, title="Как пользоваться")
+        tips_card.pack(fill="x", padx=px, pady=(5, 10))
         tips = (
-            "1. Выдели область или наведи курсор — OCR + перевод\n"
-            "2. Повтор основной комбинации закрывает подпись\n"
-            "3. Авто-перевод работает только в играх (не на рабочем столе)\n"
-            "4. Лучше Borderless/Windowed (не Exclusive Fullscreen)"
+            "• Выдели область или наведи курсор — OCR + перевод\n"
+            "• Повтор основной комбинации закрывает подпись\n"
+            "• Авто-перевод только в играх · Borderless/Windowed"
         )
         self.tips_label = tk.Label(
-            self.root,
+            tips_card.body,
             text=tips,
-            bg="#1a1a22",
-            fg="#e0e0e8",
-            font=("Segoe UI", 9),
+            bg=T.surface,
+            fg=T.text_secondary,
+            font=font(9),
             justify="left",
-            padx=12,
-            pady=8,
-        )
-        self.tips_label.pack(fill="x", padx=16, pady=6)
-
-        self.status = tk.Label(
-            self.root,
-            text="Статус: загрузка…",
-            bg="#121218",
-            fg="#808090",
-            font=("Segoe UI", 9),
             anchor="w",
-            wraplength=440,
-            justify="left",
         )
-        self.status.pack(fill="x", padx=16, pady=(2, 6))
-
-        btn_row = tk.Frame(self.root, bg="#121218")
-        btn_row.pack(fill="x", padx=16, pady=(0, 6))
-
-        for text, cmd, color in [
-            ("Проверка", self.trigger_self_test, "#5a4a2a"),
-            ("Выделить", lambda: self.trigger_region_select(keep_window=True), "#2a4a3c"),
-            ("Под курсором", self.trigger_translate, "#2a3a5c"),
-            ("Авто ON/OFF", self.toggle_auto_translate, "#2a5a4a"),
-            ("История", self.show_vocabulary, "#3a2a4c"),
-            ("В трей", self.hide_to_tray, "#2a2a35"),
-        ]:
-            tk.Button(
-                btn_row,
-                text=text,
-                command=cmd,
-                bg=color,
-                fg="#ffffff",
-                relief="flat",
-                padx=6,
-                pady=6,
-                cursor="hand2",
-            ).pack(side="left", padx=(0, 5))
-
-        tk.Button(
-            btn_row,
-            text="Выход",
-            command=self.quit_app,
-            bg="#4a2a2a",
-            fg="#ffffff",
-            relief="flat",
-            padx=8,
-            pady=6,
-            cursor="hand2",
-        ).pack(side="right")
+        self.tips_label.pack(fill="x")
 
         self.root.after(100, self._update_ocr_warning)
 
-    def _build_hotkey_ui(self) -> None:
-        """Editable global hotkey rows in the settings window."""
-        frame = tk.Frame(self.root, bg="#1a1a22")
-        frame.pack(fill="x", padx=16, pady=(6, 2))
+    def _build_hotkey_ui(self, parent: tk.Misc | None = None) -> None:
+        """Editable global hotkey rows."""
+        host = parent if parent is not None else self.root
+        card = Card(
+            host,
+            title="Горячие клавиши",
+            subtitle="Сменить → нажми комбинацию",
+        )
+        card.pack(fill="x", padx=T.pad_x, pady=5)
+        frame = card.body
 
-        tk.Label(
-            frame,
-            text="Горячие клавиши (клик «Сменить» → нажми комбинацию)",
-            bg="#1a1a22",
-            fg="#808090",
-            font=("Segoe UI", 9),
-        ).grid(row=0, column=0, columnspan=3, sticky="w", padx=10, pady=(8, 4))
-
-        # attr name on AppConfig → (label text, display Label widget)
         self._hotkey_fields: list[tuple[str, str]] = [
             ("hotkey", "Выделить область"),
             ("region_hotkey", "Под курсором"),
@@ -527,51 +671,47 @@ class GameHoverApp:
         ]
         self._hotkey_value_labels: dict[str, tk.Label] = {}
 
-        for i, (attr, title) in enumerate(self._hotkey_fields, start=1):
-            tk.Label(
-                frame,
-                text=title,
-                bg="#1a1a22",
-                fg="#e0e0e8",
-                font=("Segoe UI", 9),
-            ).grid(row=i, column=0, sticky="w", padx=10, pady=3)
+        for i, (attr, title) in enumerate(self._hotkey_fields):
+            row = tk.Frame(frame, bg=T.surface)
+            row.pack(fill="x", pady=(0 if i == 0 else 6, 0))
 
-            val = tk.Label(
-                frame,
-                text=format_hotkey_display(getattr(self.config, attr)),
-                bg="#252530",
-                fg="#8ab4ff",
-                font=("Segoe UI", 9, "bold"),
-                padx=8,
-                pady=4,
-                width=18,
-                anchor="center",
+            tk.Label(
+                row,
+                text=title,
+                bg=T.surface,
+                fg=T.text,
+                font=font(9),
+                width=16,
+                anchor="w",
+            ).pack(side="left")
+
+            val = chip(
+                row,
+                format_hotkey_display(getattr(self.config, attr)),
+                bg=T.surface_2,
+                fg=T.accent,
             )
-            val.grid(row=i, column=1, sticky="ew", padx=4, pady=3)
+            val.configure(width=18, anchor="center")
+            val.pack(side="left", padx=8, fill="x", expand=True)
             self._hotkey_value_labels[attr] = val
 
-            tk.Button(
-                frame,
+            GhostButton(
+                row,
                 text="Сменить",
                 command=lambda a=attr: self._start_hotkey_capture(a),
-                bg="#2a3a5c",
-                fg="#ffffff",
-                relief="flat",
-                padx=8,
-                pady=2,
-                cursor="hand2",
-                font=("Segoe UI", 8),
-            ).grid(row=i, column=2, sticky="e", padx=(4, 10), pady=3)
-
-        frame.columnconfigure(1, weight=1)
+                padx=10,
+                pady=4,
+                size=8,
+            ).pack(side="right")
 
         tk.Label(
             frame,
-            text="Esc — отмена смены · не используй Ctrl+Shift+S (скриншот Windows)",
-            bg="#1a1a22",
-            fg="#606070",
-            font=("Segoe UI", 8),
-        ).grid(row=len(self._hotkey_fields) + 1, column=0, columnspan=3, sticky="w", padx=10, pady=(2, 8))
+            text="Esc — отмена · не используй Ctrl+Shift+S (скриншот Windows)",
+            bg=T.surface,
+            fg=T.text_muted,
+            font=font(8),
+            anchor="w",
+        ).pack(fill="x", pady=(10, 0))
 
     def _refresh_hotkey_labels(self) -> None:
         labels = getattr(self, "_hotkey_value_labels", None)
@@ -618,11 +758,11 @@ class GameHoverApp:
         win = tk.Toplevel(self.root)
         self._hotkey_capture_win = win
         win.title("Смена комбинации")
-        win.configure(bg="#121218")
+        win.configure(bg=T.bg)
         win.resizable(False, False)
         win.transient(self.root)
         win.attributes("-topmost", True)
-        win.geometry("360x160")
+        win.geometry("380x180")
         try:
             win.grab_set()
         except tk.TclError:
@@ -630,29 +770,31 @@ class GameHoverApp:
 
         tk.Label(
             win,
-            text=f"Новая комбинация: {title}",
-            bg="#121218",
-            fg="#8ab4ff",
-            font=("Segoe UI", 11, "bold"),
-        ).pack(anchor="w", padx=16, pady=(16, 4))
+            text=f"Новая комбинация · {title}",
+            bg=T.bg,
+            fg=T.text,
+            font=font(12, bold=True),
+        ).pack(anchor="w", padx=18, pady=(18, 4))
         tk.Label(
             win,
-            text=f"Сейчас: {current}\nНажми новую комбинацию (Esc — отмена)",
-            bg="#121218",
-            fg="#c0c0c8",
-            font=("Segoe UI", 9),
+            text=f"Сейчас: {current}\nНажми новую комбинацию · Esc — отмена",
+            bg=T.bg,
+            fg=T.text_secondary,
+            font=font(9),
             justify="left",
-        ).pack(anchor="w", padx=16, pady=4)
+        ).pack(anchor="w", padx=18, pady=4)
         preview = tk.Label(
             win,
             text="…",
-            bg="#1a1a22",
-            fg="#b8f0c8",
-            font=("Segoe UI", 12, "bold"),
-            padx=12,
-            pady=8,
+            bg=T.surface,
+            fg=T.mint,
+            font=font(13, bold=True),
+            padx=14,
+            pady=12,
+            highlightbackground=T.border,
+            highlightthickness=1,
         )
-        preview.pack(fill="x", padx=16, pady=(8, 12))
+        preview.pack(fill="x", padx=18, pady=(10, 16))
 
         def finish(restore: bool = True) -> None:
             if self._hotkey_capture_win is not win:
@@ -707,8 +849,8 @@ class GameHoverApp:
             self._refresh_hotkey_labels()
             log.info("Hotkey %s changed to %s", attr, norm)
             self.status.config(
-                text=f"Статус: {title} → {format_hotkey_display(norm)}",
-                fg="#80d0a0",
+                text=f"{title} → {format_hotkey_display(norm)}",
+                fg=T.ok,
             )
             finish(restore=True)
             return "break"
@@ -754,6 +896,32 @@ class GameHoverApp:
         self.config.translate_mode = self._current_mode()
         self._save_config_safe()
 
+    def _current_placement(self) -> str:
+        labels = getattr(self, "_place_by_label", None) or {}
+        if not labels:
+            return normalize_placement(
+                getattr(self.config, "popup_placement", None) or "above"
+            )
+        code = labels.get(self.place_var.get())
+        return normalize_placement(code or "above")
+
+    def _on_placement_changed(self, _e: object | None = None) -> None:
+        place = self._current_placement()
+        self.config.popup_placement = place
+        try:
+            self.popup.set_placement(place)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.auto_service.overlay.set_placement(place)
+        except Exception:  # noqa: BLE001
+            pass
+        self._save_config_safe()
+        self.status.config(
+            text=f"место перевода · {PLACEMENT_LABELS.get(place, place)}",
+            fg=T.ok,
+        )
+
     def _on_options_changed(self) -> None:
         self.config.close_to_tray = bool(self.close_tray_var.get())
         self.config.prefer_offline_dict = bool(self.offline_var.get())
@@ -766,6 +934,8 @@ class GameHoverApp:
             self.config.source_lang = self._current_source()
             self.config.target_lang = self._current_target()
             self.config.translate_mode = self._current_mode()
+            if hasattr(self, "place_var"):
+                self.config.popup_placement = self._current_placement()
             self.config.save()
         except OSError:
             pass
@@ -784,8 +954,8 @@ class GameHoverApp:
         self._refresh_pair_label()
         self._update_ocr_warning()
         self.status.config(
-            text=f"Статус: пара · {display_name(src)} → {display_name(tgt)}",
-            fg="#80d0a0",
+            text=f"пара · {display_name(src)} → {display_name(tgt)}",
+            fg=T.ok,
         )
 
     def _swap_languages(self) -> None:
@@ -812,7 +982,7 @@ class GameHoverApp:
                         f"Авто: OCR переберёт пакеты [{tags}] "
                         f"и определит язык текста. Чем больше языков в Windows — тем точнее."
                     ),
-                    fg="#8ab4ff",
+                    fg=T.info,
                 )
             return
         if self.ocr.has_language_pack(src):
@@ -823,7 +993,7 @@ class GameHoverApp:
                 f"⚠ OCR-пакет для «{display_name(src)}» не установлен в Windows. "
                 f"Параметры → Время и язык → добавить язык."
             ),
-            fg="#ffcc80",
+            fg=T.warn,
         )
 
     def _warmup(self) -> None:
@@ -836,13 +1006,13 @@ class GameHoverApp:
         def ui() -> None:
             if ok:
                 self.status.config(
-                    text=f"Статус: готов · OCR: {tags} · offline {core}+{user}",
-                    fg="#80d0a0",
+                    text=f"готов · OCR: {tags} · offline {core}+{user}",
+                    fg=T.ok,
                 )
             else:
                 self.status.config(
-                    text=f"Статус: OCR ошибка — {self.ocr.load_error}",
-                    fg="#ff8a80",
+                    text=f"OCR ошибка — {self.ocr.load_error}",
+                    fg=T.error,
                 )
             self._update_ocr_warning()
             self._refresh_pair_label()
@@ -886,19 +1056,19 @@ class GameHoverApp:
             self._refresh_hotkey_labels()
             self.status.config(
                 text=(
-                    f"Статус: hotkeys OK · "
+                    f"hotkeys OK · "
                     f"{format_hotkey_display(self.config.hotkey)} / "
                     f"{format_hotkey_display(self.config.region_hotkey)} / "
                     f"{format_hotkey_display(self.config.auto_hotkey)}"
                 ),
-                fg="#80d0a0",
+                fg=T.ok,
             )
         except Exception as exc:  # noqa: BLE001
             log.exception("Hotkeys failed: %s", exc)
             self._hotkeys = None
             self.status.config(
-                text=f"Статус: hotkeys не работают ({exc}). Используй кнопки в окне.",
-                fg="#ff8a80",
+                text=f"hotkeys не работают ({exc}). Используй кнопки в окне.",
+                fg=T.error,
             )
 
     def _start_tray(self) -> None:
@@ -922,16 +1092,16 @@ class GameHoverApp:
         except Exception as exc:  # noqa: BLE001
             log.exception("Tray failed: %s", exc)
             self.status.config(
-                text=f"Статус: трей недоступен ({exc}), окно остаётся открытым",
-                fg="#ffcc80",
+                text=f"трей недоступен ({exc}), окно остаётся открытым",
+                fg=T.warn,
             )
 
     def _auto_translate_line(self, text: str) -> str:
-        """Phrase-only translate for live overlays (uses cache inside Translator)."""
+        """Phrase-only translate for live overlays (memory + disk cache; no dict API)."""
         tr = self.translator.translate(
             text,
             focus_word="",
-            use_dictionary=self.config.use_dictionary,
+            use_dictionary=False,
             source_lang=self.config.source_lang,
             target_lang=self.config.target_lang,
             mode="phrase",
@@ -968,8 +1138,8 @@ class GameHoverApp:
             games_only = bool(getattr(self.config, "auto_games_only", True))
             if games_only:
                 self.status.config(
-                    text="Статус: авто ON · только в играх (не рабочий стол)",
-                    fg="#80d0a0",
+                    text="авто ON · только в играх (не рабочий стол)",
+                    fg=T.ok,
                 )
                 self._notify(
                     "Авто-перевод",
@@ -977,12 +1147,12 @@ class GameHoverApp:
                 )
             else:
                 self.status.config(
-                    text="Статус: авто-перевод ON · любое foreground-окно",
-                    fg="#80d0a0",
+                    text="авто-перевод ON · любое foreground-окно",
+                    fg=T.ok,
                 )
                 self._notify("Авто-перевод", "ON — подписи над текстом. Повтор hotkey = OFF.")
         else:
-            self.status.config(text="Статус: авто-перевод OFF", fg="#c8c880")
+            self.status.config(text="авто-перевод OFF", fg=T.busy)
 
     def _on_popup_closed(self) -> None:
         """User dismissed the popup — ignore any in-flight OCR/translate UI update."""
@@ -1078,7 +1248,7 @@ class GameHoverApp:
         if self._closed:
             return
         self._enter_tray_host()
-        self.status.config(text="Статус: в трее · hotkeys активны", fg="#80d0a0")
+        self.status.config(text="в трее · hotkeys активны", fg=T.ok)
         self._notify("В трее", "В фоне. Ctrl+Shift+T — выделить, ещё раз — закрыть.")
         log.info("Hidden to tray host mode")
 
@@ -1145,7 +1315,7 @@ class GameHoverApp:
                 self._restore_after_region()
                 try:
                     self.status.config(
-                        text=f"Статус: ошибка выделения — {exc}", fg="#ff8a80"
+                        text=f"ошибка выделения — {exc}", fg=T.error
                     )
                 except tk.TclError:
                     pass
@@ -1158,7 +1328,7 @@ class GameHoverApp:
     def _on_region_cancel(self) -> None:
         self._restore_after_region()
         try:
-            self.status.config(text="Статус: выделение отменено", fg="#c8c880")
+            self.status.config(text="выделение отменено", fg=T.busy)
         except tk.TclError:
             pass
         log.info("Region cancelled")
@@ -1216,7 +1386,7 @@ class GameHoverApp:
         cx, cy = get_cursor_pos()
         x, y = cx + 40, cy + 40
         self.popup.show_loading(x, y)
-        self.status.config(text="Статус: проверка…", fg="#c8c880")
+        self.status.config(text="проверка…", fg=T.busy)
 
         def work() -> None:
             try:
@@ -1237,7 +1407,7 @@ class GameHoverApp:
                         error=tr.error,
                     )
                     msg = tr.translation or tr.word_translation or tr.error or "ok"
-                    self.status.config(text=f"Статус: проверка OK · {msg[:60]}", fg="#80d0a0")
+                    self.status.config(text=f"проверка OK · {msg[:60]}", fg=T.ok)
 
                 self._ui(ui)
             except Exception as exc:  # noqa: BLE001
@@ -1245,7 +1415,7 @@ class GameHoverApp:
 
                 def ui_err() -> None:
                     self.popup.show_message(x, y, f"Ошибка проверки: {exc}")
-                    self.status.config(text=f"Статус: ошибка — {exc}", fg="#ff8a80")
+                    self.status.config(text=f"ошибка — {exc}", fg=T.error)
                     self._notify("Ошибка проверки", str(exc))
 
                 self._ui(ui_err)
@@ -1271,7 +1441,7 @@ class GameHoverApp:
         except tk.TclError:
             pass
 
-        self.status.config(text="Статус: обрабатываю…", fg="#c8c880")
+        self.status.config(text="обрабатываю…", fg=T.busy)
 
         def start_worker() -> None:
             if self._closed or gen != self._popup_gen:
@@ -1338,13 +1508,14 @@ class GameHoverApp:
             img = preprocess_for_ocr(raw, upscale=up)
             scale_back = up  # box coords in upscaled image → divide by this
 
+            # Single OCR pass: full text + line boxes (was 2× winocr before)
             ocr_lang_use = ocr_lang
-            line_boxes = self.ocr.recognize_lines(img, lang=ocr_lang_use)
-            # Full-text pass for focus word / vocabulary / presence check
-            ocr = self.ocr.recognize(img, lang=ocr_lang_use)
+            detailed = self.ocr.recognize_detailed(img, lang=ocr_lang_use)
+            ocr = detailed.result
+            line_boxes = detailed.lines
             detected = ocr.used_lang if src == AUTO_CODE else src
             log.info(
-                "OCR: %r (lang=%s, lines=%d)",
+                "OCR: %r (lang=%s, lines=%d, single-pass)",
                 ocr.text,
                 ocr.used_lang,
                 len(line_boxes),
@@ -1352,21 +1523,105 @@ class GameHoverApp:
             focus = (
                 pick_focus_word(ocr.words, ocr.text, lang=detected) or ocr.primary_word
             )
-            tr = self.translator.translate(
-                ocr.text,
-                focus_word=focus,
-                use_dictionary=self.config.use_dictionary,
-                source_lang=src,
-                target_lang=tgt,
-                mode=self.config.translate_mode,
-            )
+            mode = self.config.translate_mode
+            multi = len(line_boxes) >= 2
+
+            # Parallel phrase MT for multi-line; full/word MT as needed
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+
+            line_texts = [
+                (lb, (lb.text or "").strip())
+                for lb in line_boxes[:20]
+                if len((lb.text or "").strip()) >= 2
+            ]
+
+            def _tr_phrase(text: str) -> str:
+                try:
+                    r = self.translator.translate(
+                        text,
+                        focus_word="",
+                        use_dictionary=False,
+                        source_lang=src,
+                        target_lang=tgt,
+                        mode="phrase",
+                    )
+                    return (r.translation or "").strip()
+                except Exception:  # noqa: BLE001
+                    return ""
+
+            def _tr_full():
+                return self.translator.translate(
+                    full_future_text,
+                    focus_word=focus if mode != "phrase" else "",
+                    use_dictionary=self.config.use_dictionary and mode != "phrase",
+                    source_lang=src,
+                    target_lang=tgt,
+                    mode=mode,
+                )
+
+            line_results: dict[str, str] = {}
+            # Multi-line: only per-line phrase MT (was also doing full+dict = 2× work).
+            # Single-line / word mode: one full translate.
+            need_full = (not multi) or mode == "word" or not line_texts
+            full_future_text = ocr.text or ""
+
+            workers = min(6, max(1, len(line_texts) + (1 if need_full else 0)))
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="mt") as pool:
+                futs = {}
+                if multi and mode != "word":
+                    for _lb, src_line in line_texts:
+                        futs[pool.submit(_tr_phrase, src_line)] = ("line", src_line)
+                if need_full and full_future_text.strip():
+                    futs[pool.submit(_tr_full)] = ("full", full_future_text)
+
+                tr = None
+                for fut in as_completed(futs):
+                    kind, key = futs[fut]
+                    try:
+                        val = fut.result()
+                    except Exception:  # noqa: BLE001
+                        val = None
+                    if kind == "line" and isinstance(val, str):
+                        line_results[key] = val
+                    elif kind == "full":
+                        tr = val
+
+            if tr is None:
+                if multi and mode != "word" and line_results:
+                    from src.translator import TranslationResult
+
+                    joined = " · ".join(
+                        line_results[t]
+                        for _lb, t in line_texts
+                        if line_results.get(t)
+                    )
+                    tr = TranslationResult(
+                        source_text=ocr.text or "",
+                        translation=joined,
+                        focus_word=focus,
+                        word_translation="",
+                        source_lang=src,
+                        target_lang=tgt,
+                        detected_lang=detected if src == AUTO_CODE else "",
+                        mt_provider="parallel-lines",
+                    )
+                else:
+                    tr = self.translator.translate(
+                        ocr.text,
+                        focus_word=focus,
+                        use_dictionary=self.config.use_dictionary,
+                        source_lang=src,
+                        target_lang=tgt,
+                        mode=mode,
+                    )
             if tr.detected_lang:
                 detected = tr.detected_lang
             log.info(
-                "TR: %r / word %r / detected=%s",
+                "TR: %r / word %r / detected=%s / provider=%s",
                 tr.translation,
                 tr.word_translation,
                 detected,
+                tr.mt_provider,
             )
 
             if gen != self._popup_gen or self._closed:
@@ -1387,7 +1642,6 @@ class GameHoverApp:
             rl, rt, rw, rh = region if region else (x, y, 200, 40)
             source_text = ocr.text or ""
             watch_lang = "auto" if src == AUTO_CODE else src
-            mode = self.config.translate_mode
             if mode == "word":
                 shown = tr.word_translation or tr.translation
             else:
@@ -1395,23 +1649,9 @@ class GameHoverApp:
 
             # Build auto-style pills: one per OCR line when multi-line selection
             pills: list[PopupLabel] = []
-            if len(line_boxes) >= 2:
-                for lb in line_boxes[:20]:
-                    src_line = (lb.text or "").strip()
-                    if len(src_line) < 2:
-                        continue
-                    try:
-                        line_tr = self.translator.translate(
-                            src_line,
-                            focus_word="",
-                            use_dictionary=self.config.use_dictionary,
-                            source_lang=src,
-                            target_lang=tgt,
-                            mode="phrase",
-                        )
-                        line_shown = (line_tr.translation or "").strip()
-                    except Exception:  # noqa: BLE001
-                        line_shown = ""
+            if multi and mode != "word":
+                for lb, src_line in line_texts:
+                    line_shown = line_results.get(src_line) or ""
                     if not line_shown:
                         continue
                     pills.append(
@@ -1441,12 +1681,15 @@ class GameHoverApp:
                 if not pills and not shown:
                     self.popup.hide()
                     self.status.config(
-                        text=f"Статус: {tr.error or 'нет перевода'}",
-                        fg="#ff8a80",
+                        text=f"{tr.error or 'нет перевода'}",
+                        fg=T.error,
                     )
                     return
                 self.popup.auto_hide_seconds = self.config.auto_hide_seconds or 10.0
-                # Pills above the selection (same look as auto-translate).
+                self.popup.set_placement(
+                    getattr(self.config, "popup_placement", "above")
+                )
+                # Pills at user-chosen placement (above / corner / …).
                 self.popup.show_over_region(
                     rl,
                     rt,
@@ -1464,8 +1707,8 @@ class GameHoverApp:
                 self._refresh_pair_label()
                 summary = shown or (pills[0].text if pills else "") or "пусто"
                 self.status.config(
-                    text=f"Статус: {summary[:80]}",
-                    fg="#80d0a0",
+                    text=f"{summary[:80]}",
+                    fg=T.ok,
                 )
 
             self._ui(ui)
@@ -1489,7 +1732,7 @@ class GameHoverApp:
                     )
                 else:
                     self.popup.show_message(x, y, f"Ошибка: {err}")
-                self.status.config(text=f"Статус: ошибка — {err}", fg="#ff8a80")
+                self.status.config(text=f"ошибка — {err}", fg=T.error)
 
             self._ui(ui_err)
         finally:
@@ -1510,70 +1753,62 @@ class GameHoverApp:
 
         win = tk.Toplevel(self.root)
         win.title("История слов")
-        win.geometry("520x420")
-        win.configure(bg="#121218")
+        win.geometry("540x460")
+        win.configure(bg=T.bg)
         self._vocab_win = win
 
+        head = tk.Frame(win, bg=T.bg)
+        head.pack(fill="x", padx=16, pady=(16, 8))
         tk.Label(
+            head,
+            text="История слов",
+            bg=T.bg,
+            fg=T.text,
+            font=font(14, bold=True),
+        ).pack(side="left")
+        tk.Label(
+            head,
+            text="встречались при переводе",
+            bg=T.bg,
+            fg=T.text_muted,
+            font=font(9),
+        ).pack(side="left", padx=(10, 0), pady=(4, 0))
+
+        frame = tk.Frame(
             win,
-            text="Выученные / встреченные слова",
-            bg="#121218",
-            fg="#8ab4ff",
-            font=("Segoe UI", 13, "bold"),
-        ).pack(anchor="w", padx=12, pady=(12, 4))
+            bg=T.surface,
+            highlightbackground=T.border,
+            highlightthickness=1,
+        )
+        frame.pack(fill="both", expand=True, padx=16, pady=6)
 
-        frame = tk.Frame(win, bg="#121218")
-        frame.pack(fill="both", expand=True, padx=12, pady=6)
-
-        scroll = tk.Scrollbar(frame)
-        scroll.pack(side="right", fill="y")
+        scroll = tk.Scrollbar(frame, troughcolor=T.surface, bg=T.surface_3)
+        scroll.pack(side="right", fill="y", padx=(0, 4), pady=4)
         self._vocab_list = tk.Listbox(
             frame,
-            bg="#1a1a22",
-            fg="#e0e0e8",
-            selectbackground="#2a3a5c",
-            font=("Consolas", 10),
+            bg=T.surface,
+            fg=T.text,
+            selectbackground=T.accent_dim,
+            selectforeground=T.text,
+            font=font(10, mono=True),
             yscrollcommand=scroll.set,
             activestyle="none",
+            bd=0,
+            highlightthickness=0,
+            relief="flat",
         )
-        self._vocab_list.pack(side="left", fill="both", expand=True)
+        self._vocab_list.pack(side="left", fill="both", expand=True, padx=8, pady=8)
         scroll.config(command=self._vocab_list.yview)
 
-        bar = tk.Frame(win, bg="#121218")
-        bar.pack(fill="x", padx=12, pady=(0, 12))
-        tk.Button(
-            bar,
-            text="Обновить",
-            command=self._refresh_vocab_list,
-            bg="#2a3a5c",
-            fg="#fff",
-            relief="flat",
-            padx=10,
-            pady=4,
-            cursor="hand2",
-        ).pack(side="left")
-        tk.Button(
-            bar,
-            text="Очистить",
-            command=self._clear_vocab,
-            bg="#4a2a2a",
-            fg="#fff",
-            relief="flat",
-            padx=10,
-            pady=4,
-            cursor="hand2",
-        ).pack(side="left", padx=8)
-        tk.Button(
-            bar,
-            text="Закрыть",
-            command=win.destroy,
-            bg="#2a2a35",
-            fg="#ccc",
-            relief="flat",
-            padx=10,
-            pady=4,
-            cursor="hand2",
-        ).pack(side="right")
+        bar = tk.Frame(win, bg=T.bg)
+        bar.pack(fill="x", padx=16, pady=(8, 16))
+        AccentButton(bar, text="Обновить", command=self._refresh_vocab_list).pack(
+            side="left"
+        )
+        DangerButton(bar, text="Очистить", command=self._clear_vocab).pack(
+            side="left", padx=8
+        )
+        GhostButton(bar, text="Закрыть", command=win.destroy).pack(side="right")
 
         win.protocol("WM_DELETE_WINDOW", win.destroy)
         self._refresh_vocab_list()
@@ -1603,6 +1838,10 @@ class GameHoverApp:
             return
         log.info("Quit")
         self._closed = True
+        try:
+            self.translator.flush_cache()
+        except Exception:
+            pass
         try:
             self.region_selector.close()
         except Exception:
@@ -1636,6 +1875,12 @@ class GameHoverApp:
         except Exception:
             pass
         try:
+            si = self._single_instance
+            if si is not None and getattr(si, "release", None):
+                si.release()
+        except Exception:
+            pass
+        try:
             self.root.destroy()
         except tk.TclError:
             pass
@@ -1649,11 +1894,26 @@ class GameHoverApp:
 def main() -> int:
     enable_dpi_awareness()
     log.info("=== Game Hover Translate starting ===")
+
+    from src.single_instance import SingleInstance
+
+    guard = SingleInstance()
+    if not guard.try_become_primary():
+        # Already running: wake the tray instance and exit quietly
+        ok = guard.notify_primary()
+        log.info("Exit secondary process (wake_ok=%s)", ok)
+        guard.release()
+        return 0
+
     config = AppConfig.load()
     try:
-        app = GameHoverApp(config)
+        app = GameHoverApp(config, single_instance=guard)
     except Exception as exc:  # noqa: BLE001
         log.exception("Failed to start")
+        try:
+            guard.release()
+        except Exception:
+            pass
         try:
             root = tk.Tk()
             root.withdraw()
@@ -1661,7 +1921,13 @@ def main() -> int:
         except Exception:
             pass
         return 1
-    app.run()
+    try:
+        app.run()
+    finally:
+        try:
+            guard.release()
+        except Exception:
+            pass
     return 0
 
 

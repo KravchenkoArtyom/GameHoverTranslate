@@ -4,10 +4,11 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from src.paths import app_root
+from src.paths import app_root, config_path, safe_save_json
+from src.placement import DEFAULT_PLACEMENT, normalize_placement
 
 ROOT = app_root()
-CONFIG_PATH = ROOT / "config.json"
+CONFIG_PATH = config_path()
 
 
 @dataclass
@@ -32,6 +33,8 @@ class AppConfig:
     use_dictionary: bool = True
     # both | word | phrase
     translate_mode: str = "both"
+    # Where to draw translation pills: above | below | over | top_left | …
+    popup_placement: str = DEFAULT_PLACEMENT
     # close window button hides to tray instead of exiting
     close_to_tray: bool = True
     # Live in tray by default — only translation popup on hotkey
@@ -54,7 +57,12 @@ class AppConfig:
             cfg = cls()
             cfg.save(path)
             return cfg
-        data = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                data = {}
+        except (json.JSONDecodeError, OSError):
+            data = {}
         known = {f.name for f in cls.__dataclass_fields__.values()}  # type: ignore[attr-defined]
         filtered = {k: v for k, v in data.items() if k in known}
         cfg = cls(**filtered)
@@ -69,6 +77,9 @@ class AppConfig:
             cfg.translate_mode = "both"
         else:
             cfg.translate_mode = mode
+        cfg.popup_placement = normalize_placement(
+            getattr(cfg, "popup_placement", None) or DEFAULT_PLACEMENT
+        )
         # Migrate away from system screenshot chord
         if (cfg.region_hotkey or "").replace(" ", "").lower() in {
             "ctrl+shift+s",
@@ -82,7 +93,5 @@ class AppConfig:
 
     def save(self, path: Path | None = None) -> None:
         path = path or CONFIG_PATH
-        path.write_text(
-            json.dumps(asdict(self), ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        safe_save_json(path, asdict(self), indent=2)
+

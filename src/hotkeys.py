@@ -415,7 +415,9 @@ class GlobalHotkeyService:
                         self._fire(b, "poll")
                     was_combo[b.hotkey_id] = down
 
-                time.sleep(0.025)
+                # 40ms is enough for combo edge detect; lowers idle CPU vs 25ms
+                # (RegisterHotKey path is still message-driven and instant)
+                time.sleep(0.04)
 
         except Exception as exc:  # noqa: BLE001
             log.exception("Hotkey thread crashed: %s", exc)

@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import logging
 import sys
-from pathlib import Path
 
-from src.config import ROOT
+from src.paths import logs_dir
 
-LOG_PATH = ROOT / "app.log"
+LOG_PATH = logs_dir() / "app.log"
 
 
 def setup_logging() -> logging.Logger:

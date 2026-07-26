@@ -6,9 +6,10 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from src.config import ROOT
+from src.paths import data_dir, safe_save_json
 
-VOCAB_PATH = ROOT / "data" / "vocabulary.json"
+VOCAB_PATH = data_dir() / "vocabulary.json"
+
 
 
 @dataclass
@@ -59,14 +60,9 @@ class VocabularyBook:
             return []
 
     def _save(self) -> None:
-        try:
-            payload = [asdict(e) for e in self._entries]
-            self.path.write_text(
-                json.dumps(payload, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-        except OSError:
-            pass
+        payload = [asdict(e) for e in self._entries]
+        safe_save_json(self.path, payload, indent=2)
+
 
     def add(
         self,

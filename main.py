@@ -21,15 +21,22 @@ def _app_dir() -> Path:
 
 def _write_crash(text: str) -> None:
     base = _app_dir()
-    for name in ("crash.log", "app.log"):
+    log_dirs = [base / "logs", base]
+    for folder in log_dirs:
         try:
-            path = base / name
-            with path.open("a", encoding="utf-8") as f:
-                f.write(text)
-                if not text.endswith("\n"):
-                    f.write("\n")
+            folder.mkdir(parents=True, exist_ok=True)
         except OSError:
-            pass
+            continue
+        for name in ("crash.log", "app.log"):
+            try:
+                path = folder / name
+                with path.open("a", encoding="utf-8") as f:
+                    f.write(text)
+                    if not text.endswith("\n"):
+                        f.write("\n")
+                return
+            except OSError:
+                continue
 
 
 def _message_box(title: str, text: str) -> None:
@@ -53,7 +60,7 @@ def main() -> int:
         _message_box(
             "Game Hover Translate — ошибка",
             "Приложение не смогло запуститься.\n\n"
-            f"Логи:\n{base / 'crash.log'}\n{base / 'app.log'}\n\n"
+            f"Логи:\n{base / 'logs' / 'crash.log'}\n{base / 'logs' / 'app.log'}\n\n"
             f"{tb[-900:]}",
         )
         return 1
